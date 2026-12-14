@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>间译</title>
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <header>
+      <img src="48.png" width="32" height="32" alt="" /><strong>间译</strong
+      ><span id="domain"></span
+      ><label title="自动跟随这个网站的 Chrome 网页翻译"
+        >自动对照<input type="checkbox" checked disabled id="followSite"
+      /></label>
+    </header>
+    <main>
+      <div id="views" aria-label="显示语言">
+        <button data-view="original" title="原文 · Alt + 1">
+          <i>A</i>原文
+        </button>
+        <button data-view="both" class="on" title="双语 · Alt + 2">
+          <i>A / 文</i>双语
+        </button>
+        <button data-view="chinese" title="Google 原生译文 · Alt + 3">
+          <i>文</i>中文
+        </button>
+        <button id="dual" title="打开或关闭双栏 · Alt + 4">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+          >
+            <rect x="1.6" y="2" width="12.8" height="12" rx="2" />
+            <path d="M8 2v12" /></svg
+          >双栏
+        </button>
+      </div>
+      <div class="modes" aria-label="对照方式">
+        <button data-m="para">逐段</button
+        ><button data-m="sentence">逐句</button
+        ><button data-m="smart">智能</button>
+      </div>
+      <div class="sample">
+        <div class="row">
+          <select id="theme" aria-label="阅读主题"></select
+          ><button id="storeStyle">保存主题</button
+          ><button id="forget" hidden>删除</button>
+        </div>
+        <div id="saveBox" hidden>
+          <input
+            id="themeName"
+            maxlength="18"
+            placeholder="输入主题名称"
+          /><button id="confirmStyle">保存</button
+          ><button id="cancel">取消</button>
+        </div>
+        <div id="sample"></div>
+      </div>
+      <div id="hint"></div>
+      <nav>
+        <button data-t="style" class="on">译文</button
+        ><button data-t="original">原文</button
+        ><button data-t="spacing">排版</button
+        ><button data-t="scope">范围</button><button data-t="site">偏好</button>
+      </nav>
+      <div id="options">
+        <section id="style"></section>
+        <section id="original" hidden></section>
+        <section id="spacing" hidden>
+          <div id="spaceSliders"></div>
+          <div class="row">
+            <label><input type="checkbox" data-k="top" />译文在上</label
+            ><label><input type="checkbox" data-k="highlight" />联动高亮</label
+            ><label><input type="checkbox" data-k="focus" />淡化其他句子</label>
+          </div>
+          <div class="row">
+            <label>高亮颜色<input type="color" data-k="markColor" /></label
+            ><label
+              >浓度<input
+                type="range"
+                data-k="markStrength"
+                min="4"
+                max="60" /><output></output
+            ></label>
+          </div>
+          <p>点击文字固定高亮，按 Esc 取消。按住 Alt 临时查看原文。</p>
+        </section>
+        <section id="scope" hidden>
+          <p id="filterHint">勾选要跳过的内容</p>
+          <div id="filters"></div>
+          <p>输入框、按钮和数学公式始终跳过。</p>
+        </section>
+        <section id="site" hidden>
+          <div class="row">
+            <label><input type="checkbox" id="local" />本站单独保存设置</label
+            ><button id="key">设置快捷键</button>
+          </div>
+          <div class="row">
+            <label><input type="checkbox" data-k="dynamic" />跟随网页更新</label
+            ><label
+              ><input type="checkbox" data-k="button" />显示悬浮工具栏</label
+            >
+          </div>
+          <div class="row">
+            <button id="backup">导出设置</button
+            ><button id="restore">导入设置</button
+            ><input id="upload" type="file" hidden accept=".json" /><button
+              id="reset"
+            >
+              恢复默认
+            </button>
+          </div>
+        </section>
+      </div>
+    </main>
+    <footer>
+      <div id="status" role="status">正在读取页面…</div>
+      <button id="copy">复制双语</button><button id="repair">重排</button>
+    </footer>
+    <script src="panel.js"></script>
+  </body>
+</html>
