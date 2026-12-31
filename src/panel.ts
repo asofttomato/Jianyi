@@ -1,4 +1,5 @@
 import { appearance, paper, sourceStyle, names, preset } from "./appearance";
+import { browserKind, browserName, translationName } from "./browser";
 import {
   defaults,
   fonts,
@@ -319,7 +320,11 @@ $("#reset").onclick = () => {
   note("已恢复当前设置的默认值");
 };
 $("#key").onclick = () =>
-  chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
+  chrome.tabs.create({
+    url:
+      (browserKind() === "edge" ? "edge" : "chrome") +
+      "://extensions/shortcuts",
+  });
 $("#copy").onclick = async () => {
   try {
     const t = await send("copy");
@@ -397,6 +402,9 @@ upload.onchange = async () => {
 };
 function update(s: Status) {
   native = !!s.native;
+  const kind = s.browser || browserKind(),
+    brand = browserName(kind),
+    engine = translationName(kind);
 
   display.hidden = !native || s.view === "chinese";
 
@@ -407,7 +415,7 @@ function update(s: Status) {
   }
   $("#copy").hidden = !s.done;
   $("#filterHint").textContent = s.chromeTranslated
-    ? "先让 Chrome 恢复原文，再修改跳过范围"
+    ? "先让 " + brand + " 恢复原文，再修改跳过范围"
     : "勾选要跳过的内容";
 
   follow.disabled = !ready || !!s.chromeTranslated;
@@ -418,12 +426,12 @@ function update(s: Status) {
 
   const desc =
     native && s.view === "chinese"
-      ? "Google 译文 · 保留网页样式"
+      ? engine + " · 保留网页样式"
       : s.notice ||
         (!native && s.chromeTranslated && !follow.checked
           ? "此网站已暂停自动对照"
           : !native && s.chromeTranslated
-            ? "请先让 Chrome 显示原文，再重新翻译"
+            ? "请先让 " + brand + " 显示原文，再重新翻译"
             : !native && s.armed
               ? "在网页上右键翻译成中文，即可自动对照"
               : [
@@ -452,7 +460,7 @@ follow.onchange = async () => {
   else await chrome.storage.local.set({ [key]: true });
   note(
     follow.checked
-      ? "已启用，直接使用 Chrome 翻译即可"
+      ? "已启用，直接使用 " + browserName() + " 翻译即可"
       : "已暂停此网站的自动对照",
   );
 };
@@ -463,7 +471,8 @@ display.onclick = () => {
 };
 for (const b of all("[data-view]"))
   b.onclick = () => {
-    if (!native) return note("请先使用 Chrome 网页翻译，再切换显示语言");
+    if (!native)
+      return note("请先使用 " + browserName() + " 网页翻译，再切换显示语言");
     until = 0;
     void poll(b.dataset.view!);
   };

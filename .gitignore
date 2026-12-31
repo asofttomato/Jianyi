@@ -7,5 +7,6 @@ dist/
 *.key
 .env*
 /*.png
+edge-dom-evidence.json
 .DS_Store
 Thumbs.db

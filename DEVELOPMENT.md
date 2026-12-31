@@ -19,17 +19,19 @@ npm run build
 
 ## 自动化验证
 
-先完成构建。集成测试使用 Playwright 启动本机安装的 Chrome，分别使用 `stress-profile/` 和 `web-test-profile/` 作为独立测试配置目录。默认加载 `dist/`，也可以通过环境变量 `EXT` 指定另一个已构建的扩展目录。
+先完成构建。集成测试使用 Playwright 启动本机安装的 Chrome 或 Edge，分别使用 `stress-profile/`、`web-test-profile/` 和 `edge-test-profile/` 作为独立测试配置目录。默认加载 `dist/`，也可以通过环境变量 `EXT` 指定另一个已构建的扩展目录。
 
 ```sh
 npm test
 npm run test:web
+npm run test:edge
 ```
 
 | 命令 | 测试内容 |
 | --- | --- |
 | `npm test` | [分行测试](segment-test.cjs)覆盖逐段、逐句、智能分行和句数不一致的情况。[长页测试](long-test.cjs)使用模拟的翻译节点，检查 260 段长页的阅读位置和动态内容。 |
 | `npm run test:web` | [网页翻译测试](native-test.cjs)把示例域名请求映射到 [example.html](example.html)，通过 Chrome 的实际网页翻译检查自动对照、原生译文样式、快捷键、悬浮工具栏和设置面板。需要能访问 Google 翻译服务。 |
+| `npm run test:edge` | [Edge 翻译测试](edge-test.cjs)使用独立的 Edge 测试配置和 [example.html](example.html)，记录 Edge 原生翻译前、翻译后、恢复原文及再次翻译的 DOM 证据，并检查自动对照、就地还原的原文视图、动态内容和普通 DOM 更新。需要本机安装桌面版 Edge 并能访问 Microsoft 翻译服务。 |
 
 自动化测试检查排版和交互，不评估译文准确性。无头浏览器无法覆盖所有系统的实体键盘与焦点行为。修改快捷键后，建议在普通 Chrome 窗口中补测以下操作。
 
@@ -42,7 +44,8 @@ npm run test:web
 | 模块 | 职责 |
 | --- | --- |
 | [content.ts](src/content.ts) | 管理站点偏好、页面会话和双栏开关。按住 Alt 约 260 毫秒后临时显示原文，在松开、失焦或页面隐藏时退出预览。 |
-| [native.ts](src/native.ts)、[layout.ts](src/layout.ts) | 在翻译前记录可读段落，追踪 Chrome 改写的节点。原文和双语视图使用 Shadow DOM，仅中文时显示 Chrome 原有节点。 |
+| [browser.ts](src/browser.ts) | 识别 Chrome 与 Edge，集中判断原生翻译状态、提取 Edge 译文块并监听恢复原文。 |
+| [native.ts](src/native.ts)、[layout.ts](src/layout.ts) | 在翻译前记录可读段落、全部文本节点原值及每个 `<font>` 块对应的原文，追踪 Chrome 的 `<font>` 包装或 Edge 的 `_msttexthash` 译文块。双语视图使用 Shadow DOM；「原文」把译文就地换回原值（Edge 按文本节点、Chrome 按 `<font>` 块）并临时加 `translate=no`，切走时换回译文；仅中文时显示浏览器原有节点。 |
 | [segments.ts](src/segments.ts)、[pairs.ts](src/pairs.ts) | 按语言断句并保留文本偏移。两侧句数不一致时保留整段，智能模式还会按标点拆分符合条件的长句。 |
 | [panel.ts](src/panel.ts)、[toolbar.ts](src/toolbar.ts)、[reader.ts](src/reader.ts)、[appearance.ts](src/appearance.ts) | 分别管理设置面板、悬浮工具栏、双栏快照和阅读样式。 |
 | [shared.ts](src/shared.ts)、[worker.ts](src/worker.ts) | 管理共享配置与站点偏好，转发扩展命令并清理旧版注册的站点脚本。 |
@@ -50,7 +53,7 @@ npm run test:web
 
 ## 兼容性与排查
 
-间译依赖 Chrome 网页翻译生成的页面结构。遇到对照缺失时，先确认扩展在翻译前已读到原文，再检查页面语言、翻译节点和被跳过的区域。更新 Chrome 后如出现兼容性问题，请同时验证真实翻译和恢复原文两个流程。仅用模拟节点测试无法发现浏览器翻译结构的变化。
+间译依赖 Chrome 或 Edge 原生网页翻译生成的页面结构：Chrome 使用 `translated-ltr`/`translated-rtl` 和 `<font>` 包装，Edge 使用 `_msttexthash` 标记译文块。遇到对照缺失时，先确认扩展在翻译前已读到原文，再检查页面语言、翻译节点和被跳过的区域。更新浏览器后如出现兼容性问题，请同时验证真实翻译和恢复原文两个流程。仅用模拟节点测试无法发现浏览器翻译结构的变化。
 
 ## 打包
 

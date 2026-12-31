@@ -10,10 +10,13 @@ import {
 } from "./layout";
 import { type Options } from "./shared";
 import { matchPairs, type Span } from "./pairs";
-
-export function translated() {
-  return document.documentElement.matches(".translated-ltr,.translated-rtl");
-}
+import {
+  translated,
+  isEdge,
+  browserName,
+  edgeChunk,
+  EDGE_MARK,
+} from "./browser";
 type Mark = Span & { link?: HTMLAnchorElement; bold: boolean; italic: boolean };
 type Snapshot = { text: string; marks: Mark[] };
 type Row = {
@@ -89,8 +92,8 @@ function richPart(s: Snapshot, span: Span, el: HTMLElement) {
   }
   if (i < span.end) el.append(s.text.slice(i, span.end));
 }
-// Chrome retains ownership of every translated node. Only the display of a
-// successfully paired run is replaced. Removing the CSS mask restores Chrome.
+// The browser retains ownership of every translated node. Only the display of
+// a successfully paired run is replaced. Removing the CSS mask restores it.
 export function nativeSession(options: Options, hooks: Hooks) {
   let prefs = options,
     seen = false,
@@ -99,6 +102,30 @@ export function nativeSession(options: Options, hooks: Hooks) {
     timer = 0;
   const langTag = document.documentElement.lang.split("-")[0];
   const lang = /^[a-z]{2,3}$/i.test(langTag) ? langTag.toLowerCase() : "en";
+  const edge = isEdge(),
+    brand = browserName();
+  // Edge mutates translated text nodes in place, so the original view swaps
+  // them back to their pre-translation values without touching structure or
+  // styles. Chrome replaces text nodes with <font> wrappers and keeps the
+  // reconstructed-original view instead.
+  const originalText = new Map<Text, string>();
+  const rootMasked = new Set<HTMLElement>();
+  const suppressed = new Set<Node>();
+  let revertStack: { node: Text; value: string }[] = [];
+  // Chrome wraps translated text in <font> elements; map each font back to the
+  // original text node it replaced so the original view can restore in place.
+  const origByRoot = new Map<
+    HTMLElement,
+    { parent: HTMLElement; data: string }[]
+  >();
+  const fontOriginal = new Map<HTMLElement, string>();
+  let fontStack: { el: HTMLElement; value: string }[] = [];
+  let softProtected: {
+    el: HTMLElement;
+    translate: string | null;
+    cls: string | null;
+  }[] = [];
+  let cssKey = "";
 
   let pinned: HTMLElement | undefined,
     restoreFocus = 0;
@@ -112,16 +139,44 @@ export function nativeSession(options: Options, hooks: Hooks) {
       document.documentElement.removeAttribute("data-jy-focused");
       return;
     }
+    if (view === "original" && inplace()) {
+      // The live page already shows the restored original text; keep the
+      // bilingual hosts out of the way without touching page layout.
+      sheet.replaceSync("jy-original{display:none!important}");
+      unpin();
+      document.documentElement.removeAttribute("data-jy-focused");
+      return;
+    }
     sheet.replaceSync(
-      "[" +
-        mask +
-        "]{display:none!important}jy-original[" +
-        mask +
-        "-host]{display:block!important}",
+      edge
+        ? "[" +
+            mask +
+            "]:not([" +
+            rootMask +
+            "]){display:none!important}[" +
+            rootMask +
+            "]{font-size:0!important;line-height:0!important}[" +
+            rootMask +
+            "] *:not(jy-original){font-size:0!important;line-height:0!important}jy-original[" +
+            mask +
+            "-host]{display:block!important}"
+        : "[" +
+            mask +
+            "]{display:none!important}jy-original[" +
+            mask +
+            "-host]{display:block!important}",
     );
-    for (const [i, layer] of sheets.entries()) {
-      const css = readingCSS(prefs, view, i === 1);
-      layer.replaceSync(Array.from(css.cssRules, (r) => r.cssText).join("\n"));
+    // Rebuilding the reading stylesheets parses CSS on every view switch;
+    // reuse them until the preferences or the view actually change.
+    const key = view + "|" + JSON.stringify(prefs);
+    if (key !== cssKey) {
+      cssKey = key;
+      for (const [i, layer] of sheets.entries()) {
+        const css = readingCSS(prefs, view, i === 1);
+        layer.replaceSync(
+          Array.from(css.cssRules, (r) => r.cssText).join("\n"),
+        );
+      }
     }
     if (!prefs.highlight) unpin();
     if (!prefs.focus)
@@ -130,6 +185,96 @@ export function nativeSession(options: Options, hooks: Hooks) {
   function unpin() {
     pinned?.classList.remove("pinned");
     pinned = undefined;
+  }
+  function captureText(parent: Element) {
+    if (translated()) return;
+    const walker = document.createTreeWalker(parent, NodeFilter.SHOW_TEXT, {
+      acceptNode(n) {
+        const p = (n as Text).parentElement;
+        return p &&
+          !p.closest(
+            "script,style,noscript,template,textarea,jy-original,jy-toolbar,jy-reader",
+          )
+          ? NodeFilter.FILTER_ACCEPT
+          : NodeFilter.FILTER_REJECT;
+      },
+    });
+    while (walker.nextNode()) {
+      const n = walker.currentNode as Text;
+      if (!originalText.has(n)) originalText.set(n, n.data);
+    }
+  }
+  function undoProtection() {
+    for (const { el, translate, cls } of softProtected) {
+      suppressed.add(el);
+      if (translate === null) el.removeAttribute("translate");
+      else el.setAttribute("translate", translate);
+      if (cls === null) el.removeAttribute("class");
+      else el.setAttribute("class", cls);
+    }
+    softProtected = [];
+  }
+  // Temporarily swap every translated text node back to its pre-translation
+  // value. Structure, styles and listeners stay untouched, so buttons, icons
+  // and links render exactly as they did before translation.
+  const inplace = () => edge || fontOriginal.size > 0;
+  function softRevert() {
+    if (revertStack.length || fontStack.length) return;
+    if (edge) {
+      for (const [node, value] of originalText) {
+        if (!node.isConnected || node.data === value) continue;
+        revertStack.push({ node, value: node.data });
+        suppressed.add(node);
+        node.data = value;
+      }
+    } else {
+      for (const [font, orig] of fontOriginal) {
+        if (!font.isConnected || font.textContent === orig) continue;
+        fontStack.push({ el: font, value: font.textContent || "" });
+        suppressed.add(font);
+        font.textContent = orig;
+      }
+    }
+    const prot = edge
+      ? Array.from(
+          document.querySelectorAll<HTMLElement>("[" + EDGE_MARK + "]"),
+        )
+      : Array.from(fontOriginal.keys());
+    for (const el of prot) {
+      if (marked.has(el)) continue;
+      suppressed.add(el);
+      softProtected.push({
+        el,
+        translate: el.getAttribute("translate"),
+        cls: el.getAttribute("class"),
+      });
+      el.setAttribute("translate", "no");
+      el.classList.add("notranslate");
+    }
+    for (const el of masked.keys()) {
+      el.removeAttribute(mask);
+      el.removeAttribute(rootMask);
+    }
+  }
+  function softRestore() {
+    for (const { node, value } of revertStack) {
+      if (!node.isConnected) continue;
+      suppressed.add(node);
+      node.data = value;
+    }
+    revertStack = [];
+    for (const { el, value } of fontStack) {
+      if (!el.isConnected) continue;
+      suppressed.add(el);
+      el.textContent = value;
+    }
+    fontStack = [];
+    undoProtection();
+    for (const el of masked.keys()) {
+      suppressed.add(el);
+      el.setAttribute(mask, "");
+      if (rootMasked.has(el)) el.setAttribute(rootMask, "");
+    }
   }
   function pin(ev: MouseEvent) {
     if (
@@ -180,7 +325,54 @@ export function nativeSession(options: Options, hooks: Hooks) {
   const mask =
     "data-jy-" +
     Array.from(crypto.getRandomValues(new Uint32Array(3))).join("-");
+  const rootMask = mask + "-root";
   const sheet = new CSSStyleSheet();
+  const masked = new Map<HTMLElement, number>();
+  const typography = new WeakMap<
+    HTMLElement,
+    { fontSize: string; lineHeight: string }
+  >();
+
+  function maskNode(el: HTMLElement, rootChunk: boolean) {
+    const current = masked.get(el);
+    if (current) {
+      masked.set(el, current + 1);
+      return;
+    }
+    masked.set(el, 1);
+    el.setAttribute(mask, "");
+    if (rootChunk) {
+      el.setAttribute(rootMask, "");
+      rootMasked.add(el);
+    }
+  }
+  function unmaskNode(el: HTMLElement) {
+    const current = masked.get(el);
+    if (current) {
+      if (current > 1) {
+        masked.set(el, current - 1);
+        return;
+      }
+      masked.delete(el);
+    }
+    el.removeAttribute(mask);
+    el.removeAttribute(rootMask);
+    rootMasked.delete(el);
+  }
+  // Edge can translate a block element itself (instead of wrapping text in
+  // <font> elements). Its text is hidden with font-size:0 while our shadow
+  // host stays visible and keeps the original typography.
+  function rootTypography(root: HTMLElement) {
+    if (!root.hasAttribute(mask)) {
+      const css = getComputedStyle(root);
+      const value = { fontSize: css.fontSize, lineHeight: css.lineHeight };
+      typography.set(root, value);
+      return value;
+    }
+    return (
+      typography.get(root) || { fontSize: "inherit", lineHeight: "inherit" }
+    );
+  }
 
   function protect(el: HTMLElement) {
     if (
@@ -199,7 +391,7 @@ export function nativeSession(options: Options, hooks: Hooks) {
     if (pinned && pinned.getRootNode() === row.host?.shadowRoot) unpin();
     row.host?.remove();
     row.host = undefined;
-    for (const el of row.nodes) el.removeAttribute(mask);
+    for (const el of row.nodes) unmaskNode(el);
     row.nodes.clear();
     row.zh = "";
     row.pairs = [];
@@ -207,7 +399,19 @@ export function nativeSession(options: Options, hooks: Hooks) {
   }
   function remember(root: HTMLElement) {
     if (!root.isConnected || root.closest(skip)) return;
-    const data = runs(root, skip).map((r) => ({
+    const list = runs(root, skip);
+    origByRoot.set(
+      root,
+      list.flatMap((r) =>
+        r.nodes
+          .filter((n) => n.node.parentElement)
+          .map((n) => ({
+            parent: n.node.parentElement as HTMLElement,
+            data: n.node.data,
+          })),
+      ),
+    );
+    const data = list.map((r) => ({
       src: capture(r, root),
       zh: "",
       pairs: [],
@@ -217,6 +421,37 @@ export function nativeSession(options: Options, hooks: Hooks) {
     if (data.some((d) => readable(d.src.text.trim(), prefs.han, lang)))
       blocks.set(root, data);
     else blocks.delete(root);
+  }
+  function topFont(node: Text, root: HTMLElement) {
+    let font = node.parentElement?.closest<HTMLElement>("font");
+    if (!font || !root.contains(font)) return undefined;
+    while (
+      font.parentElement?.tagName === "FONT" &&
+      font.parentElement !== root
+    )
+      font = font.parentElement;
+    return font;
+  }
+  function mapFonts(root: HTMLElement, run: Run) {
+    const orig = origByRoot.get(root);
+    if (!orig?.length) return;
+    const byParent = new Map<HTMLElement, string[]>();
+    for (const o of orig) {
+      const list = byParent.get(o.parent) || [];
+      list.push(o.data);
+      byParent.set(o.parent, list);
+    }
+    const used = new Map<HTMLElement, number>();
+    for (const { node } of run.nodes) {
+      const font = topFont(node, root);
+      const parent = font?.parentElement as HTMLElement | undefined;
+      if (!font || !parent || fontOriginal.has(font)) continue;
+      const list = byParent.get(parent);
+      if (!list) continue;
+      const i = used.get(parent) || 0;
+      used.set(parent, i + 1);
+      if (i < list.length) fontOriginal.set(font, list[i]);
+    }
   }
   function prepare(parent: Element) {
     if (translated()) return;
@@ -254,12 +489,20 @@ export function nativeSession(options: Options, hooks: Hooks) {
         a = document.createElement("span"),
         b = document.createElement("span");
       pair.className = "pair";
+      if (edge) {
+        pair.setAttribute("translate", "no");
+        pair.classList.add("notranslate");
+      }
       a.className = "en";
       b.className = "zh";
       a.dir = "auto";
       a.lang = lang;
       b.lang = "zh-Hans";
       b.dir = "ltr";
+      if (edge) {
+        a.setAttribute("translate", "no");
+        b.setAttribute("translate", "no");
+      }
       richPart(src, en, a);
       richPart(dst, zh, b);
       if (originalOnly) {
@@ -285,26 +528,38 @@ export function nativeSession(options: Options, hooks: Hooks) {
       discard(row);
       return;
     }
-    const fonts = new Set<HTMLElement>();
+    const chunks = new Set<HTMLElement>();
     let extra = false;
-    for (const { node } of run.nodes) {
-      let font = node.parentElement?.closest<HTMLElement>("font");
-      if (!font || !root.contains(font)) {
-        if (node.data.trim()) extra = true;
-        continue;
+    if (edge) {
+      for (const { node } of run.nodes) {
+        const chunk = edgeChunk(node, root);
+        if (!chunk) {
+          if (node.data.trim()) extra = true;
+          continue;
+        }
+        chunks.add(chunk);
       }
-      while (
-        font.parentElement?.tagName === "FONT" &&
-        font.parentElement !== root
-      )
-        font = font.parentElement;
-      fonts.add(font);
+    } else {
+      for (const { node } of run.nodes) {
+        let font = node.parentElement?.closest<HTMLElement>("font");
+        if (!font || !root.contains(font)) {
+          if (node.data.trim()) extra = true;
+          continue;
+        }
+        while (
+          font.parentElement?.tagName === "FONT" &&
+          font.parentElement !== root
+        )
+          font = font.parentElement;
+        chunks.add(font);
+      }
+      mapFonts(root, run);
     }
-    if (!fonts.size) {
+    if (!chunks.size) {
       discard(row);
       return;
     }
-    const nodes = new Set([...fonts, ...(run.breaks || [])]);
+    const nodes = new Set([...chunks, ...(run.breaks || [])]);
     if (
       row.zh === text &&
       row.host?.isConnected &&
@@ -325,6 +580,11 @@ export function nativeSession(options: Options, hooks: Hooks) {
     host.className = "notranslate";
     host.style.cssText =
       "min-width:0!important;white-space:normal!important;text-align:inherit!important;";
+    if (edge && chunks.has(root)) {
+      const style = rootTypography(root);
+      host.style.setProperty("font-size", style.fontSize);
+      host.style.setProperty("line-height", style.lineHeight);
+    }
     host.setAttribute(mask + "-host", "");
     host.attachShadow({ mode: "open" });
     root.insertBefore(host, extra && prefs.top ? anchor.nextSibling : anchor);
@@ -337,7 +597,7 @@ export function nativeSession(options: Options, hooks: Hooks) {
       }
       if (!extra) {
         row.nodes = nodes;
-        for (const n of nodes) n.setAttribute(mask, "");
+        for (const n of nodes) maskNode(n, edge && n === root);
       }
       row.zh = text;
     } catch {
@@ -375,6 +635,7 @@ export function nativeSession(options: Options, hooks: Hooks) {
     );
   }
   function renderBlock(root: HTMLElement, items: Row[], force: boolean) {
+    if (view === "original" && inplace()) return;
     const current = runs(root, skip, mask);
     if (items.length !== current.length) {
       items.forEach(discard);
@@ -399,7 +660,8 @@ export function nativeSession(options: Options, hooks: Hooks) {
       media.addEventListener("change", reTheme);
       document.adoptedStyleSheets.push(sheet);
     }
-    const allowed = /^zh(?:-|$)/i.test(document.documentElement.lang);
+    const allowed = edge || /^zh(?:-|$)/i.test(document.documentElement.lang);
+    const frozen = view === "original" && inplace();
     if (force || !allowed) cancelBatch();
     const restore = seen ? preservePosition() : () => {};
     const fast = new Set<HTMLElement>();
@@ -429,7 +691,7 @@ export function nativeSession(options: Options, hooks: Hooks) {
         if (seen) items.forEach(discard);
         continue;
       }
-      if (force || first || dirty.has(root)) {
+      if (!frozen && (force || first || dirty.has(root))) {
         if (fast.size && !fast.has(root))
           backlog.set(root, force || backlog.get(root) || false);
         else {
@@ -447,14 +709,18 @@ export function nativeSession(options: Options, hooks: Hooks) {
     schedule();
     restore();
     const message = !seen
-      ? "直接使用 Chrome 的翻译成中文"
+      ? edge
+        ? "请在 " + brand + " 中右键翻译成中文"
+        : "直接使用 " + brand + " 的翻译成中文"
       : backlog.size
         ? "正在分批排版"
         : !allowed
-          ? "请在 Chrome 中选择简体中文"
+          ? "请在 " + brand + " 中选择简体中文"
           : done
             ? "网页双语"
-            : "等待 Chrome 返回可匹配的中文段落";
+            : edge
+              ? "请在 Edge 中将网页翻译为中文"
+              : "等待 Chrome 返回可匹配的中文段落";
     const key = message + done + "/" + total + "/" + merged;
     if (previous !== key) {
       previous = key;
@@ -464,29 +730,54 @@ export function nativeSession(options: Options, hooks: Hooks) {
   let full = false;
   const observer = new MutationObserver((records) => {
     if (!seen && !translated()) {
+      for (const rec of records) {
+        if (rec.type === "characterData" && rec.target instanceof Text)
+          originalText.set(rec.target, rec.target.data);
+        if (rec.type === "childList")
+          for (const n of rec.addedNodes)
+            if (n instanceof HTMLElement && n.isConnected) captureText(n);
+      }
       if (!prefs.dynamic) return;
       const touched = new Set<HTMLElement>();
       for (const rec of records) {
         if (rec.type === "attributes") continue;
         const root = rootOf(rec.target);
-        if (root && !root.closest("font,[translate=no]")) touched.add(root);
+        if (
+          root &&
+          !root.closest(edge ? "[translate=no]" : "font,[translate=no]")
+        )
+          touched.add(root);
         for (const n of rec.addedNodes)
           if (
             n instanceof HTMLElement &&
             n.isConnected &&
-            !n.closest("font,jy-original,jy-toolbar,jy-reader")
+            !n.closest(
+              edge
+                ? "jy-original,jy-toolbar,jy-reader"
+                : "font,jy-original,jy-toolbar,jy-reader",
+            )
           )
             prepare(n);
       }
       for (const r of touched)
-        if (!r.querySelector("font[dir=auto]")) remember(r);
+        if (edge || !r.querySelector("font[dir=auto]")) remember(r);
       for (const r of blocks.keys()) if (!r.isConnected) blocks.delete(r);
       for (const el of marked.keys()) if (!el.isConnected) marked.delete(el);
       return;
     }
     let changed = false;
     for (const rec of records) {
+      if (suppressed.has(rec.target)) continue;
       if (rec.type === "attributes") {
+        if (rec.attributeName === EDGE_MARK) {
+          if (edge) {
+            const root = rootOf(rec.target);
+            if (root && blocks.has(root)) dirty.add(root);
+            if (translated() !== seen) full = true;
+            changed = true;
+            continue;
+          }
+        }
         if (rec.attributeName === "class" && translated() === seen) continue;
         full = true;
         changed = true;
@@ -505,8 +796,20 @@ export function nativeSession(options: Options, hooks: Hooks) {
           if (
             !(node instanceof HTMLElement) ||
             !node.isConnected ||
-            node.closest("font,jy-original,jy-toolbar,jy-reader") ||
-            node.querySelector("font,jy-original")
+            node.closest(
+              edge
+                ? "jy-original,jy-toolbar,jy-reader"
+                : "font,jy-original,jy-toolbar,jy-reader",
+            ) ||
+            node.querySelector(
+              edge ? "jy-original,jy-toolbar,jy-reader" : "font,jy-original",
+            )
+          )
+            continue;
+          if (
+            edge &&
+            (node.matches("[" + EDGE_MARK + "]") ||
+              node.querySelector("[" + EDGE_MARK + "]"))
           )
             continue;
           if (node.matches(skip)) {
@@ -517,10 +820,14 @@ export function nativeSession(options: Options, hooks: Hooks) {
             if (el instanceof HTMLElement) protect(el);
           for (const newRoot of rootsIn(node, skip)) {
             if (
-              !newRoot.querySelector("font,jy-original") &&
+              !newRoot.querySelector(
+                edge ? "jy-original,jy-toolbar,jy-reader" : "font,jy-original",
+              ) &&
               node.contains(newRoot)
-            )
+            ) {
               remember(newRoot);
+              if (blocks.has(newRoot)) changed = true;
+            }
           }
         }
       }
@@ -535,6 +842,11 @@ export function nativeSession(options: Options, hooks: Hooks) {
         )
       )
         changed = true;
+    }
+    suppressed.clear();
+    if (translated() !== seen) {
+      full = true;
+      changed = true;
     }
     if (changed && !timer)
       timer = window.setTimeout(() => {
@@ -554,9 +866,18 @@ export function nativeSession(options: Options, hooks: Hooks) {
       document.documentElement.removeAttribute("data-jy-focused");
     }
     clearTimeout(timer);
+    revertStack = [];
+    fontStack = [];
+    undoProtection();
+    suppressed.clear();
     observer.disconnect();
     for (const rows of blocks.values()) rows.forEach(discard);
     blocks.clear();
+    for (const el of masked.keys()) {
+      el.removeAttribute(mask);
+      el.removeAttribute(rootMask);
+    }
+    masked.clear();
     if (seen)
       document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
         (s) => s !== sheet,
@@ -572,16 +893,18 @@ export function nativeSession(options: Options, hooks: Hooks) {
     marked.clear();
   }
   try {
+    captureText(document.body);
     prepare(document.body);
     scan();
     observer.observe(document.body, {
       subtree: true,
       childList: true,
       characterData: true,
+      ...(edge ? { attributes: true, attributeFilter: [EDGE_MARK] } : {}),
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["class", "lang"],
+      attributeFilter: edge ? ["class", "lang", EDGE_MARK] : ["class", "lang"],
     });
   } catch (e) {
     close();
@@ -603,12 +926,14 @@ export function nativeSession(options: Options, hooks: Hooks) {
     display(next: View) {
       if (view === next) return;
       const restore = preservePosition();
+      if (view === "original" && inplace()) softRestore();
       view = next;
+      if (next === "original" && inplace()) softRevert();
       appearance();
       restore();
     },
     repair() {
-      if (seen) scan(true);
+      if (seen && !(view === "original" && inplace())) scan(true);
     },
     rows() {
       return Array.from(blocks.values())

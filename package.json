@@ -1,11 +1,12 @@
 {
   "name": "jianyi-reader",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "scripts": {
     "build": "tsc --noEmit && node build.cjs",
-    "test": "node segment-test.cjs && node long-test.cjs",
-    "test:web": "node native-test.cjs"
+    "test": "node segment-test.cjs && node browser-test.cjs && node long-test.cjs",
+    "test:web": "node native-test.cjs",
+    "test:edge": "node edge-test.cjs"
   },
   "devDependencies": {
     "@types/chrome": "0.3.10",

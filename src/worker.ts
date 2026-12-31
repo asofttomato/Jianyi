@@ -8,8 +8,15 @@ chrome.runtime.onInstalled.addListener(async () => {
 async function run(tab: chrome.tabs.Tab | undefined, action: string) {
   if (!tab?.id) return;
   try {
-    await inject(tab.id);
-    await chrome.tabs.sendMessage(tab.id, { action });
+    // The content script is normally already present; re-injecting it on every
+    // shortcut press parses the whole bundle again and adds visible latency.
+    // Only inject when no receiver answers (page opened before install).
+    try {
+      await chrome.tabs.sendMessage(tab.id, { action });
+    } catch {
+      await inject(tab.id);
+      await chrome.tabs.sendMessage(tab.id, { action });
+    }
   } catch {
     await chrome.action
       .setBadgeBackgroundColor({ tabId: tab.id, color: "#955215" })

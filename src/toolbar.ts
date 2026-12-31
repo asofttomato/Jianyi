@@ -1,4 +1,5 @@
 import { modes, views, names, type View, preset } from "./appearance";
+import { translationName } from "./browser";
 import { type Options } from "./shared";
 
 type Actions = {
@@ -137,7 +138,7 @@ export function toolbar(actions: Actions) {
   const value = make("span");
   sizes.append(value);
   button(sizes, "+", () => step(1), "small");
-  const google = row("Google 译文 · 保留网页样式");
+  const google = row(translationName() + " · 保留网页样式");
   const foot = row("", "foot");
   button(foot, "双栏", actions.columns).title = "打开或关闭双栏 · Alt + 4";
   const repair = button(foot, "重排", actions.repair);

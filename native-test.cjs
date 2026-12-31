@@ -77,7 +77,7 @@ const fs = require("fs"),
     assert.equal(await count("jy-output"), 0);
     assert.equal(await count("#links jy-original .en a"), 1);
     assert.equal(await count("#links jy-original .zh a"), 1);
-    assert.equal(await count("#story .pair"), 2);
+    assert.equal(await count("#story .pair"), 1);
     assert.equal(await p.locator("#story > font").first().isVisible(), false);
     const zh = await p.locator("#story > font").allTextContents();
     for (const mode of ["sentence", "para", "smart", "sentence"]) {
@@ -201,9 +201,10 @@ const fs = require("fs"),
       for (let i = 0; i < 3; i++) {
         await p.keyboard.down("Alt");
         await p.waitForTimeout(370);
-        assert(await p.locator("#story .en").first().isVisible());
+        assert(!(await p.locator("#story .en").first().isVisible()));
         assert(!(await p.locator("#story .zh").first().isVisible()));
-        assert(!(await nativeFont.isVisible()));
+        assert(await nativeFont.isVisible());
+        assert(/pale light/.test(await nativeFont.textContent()));
         await p.keyboard.up("Alt");
         await p.waitForTimeout(100);
         assert(await p.evaluate(() => document.hasFocus()));
@@ -263,11 +264,26 @@ const fs = require("fs"),
     assert.equal(await count("#story .pinned"), 0);
     for (const view of ["original", "chinese", "both"]) {
       await send(view);
-      assert.equal(
-        await firstPair.locator(".en").isVisible(),
-        view !== "chinese",
-      );
+      assert.equal(await firstPair.locator(".en").isVisible(), view === "both");
       assert.equal(await firstPair.locator(".zh").isVisible(), view === "both");
+      if (view === "original") {
+        assert(/pale light/.test(await p.locator("#story").textContent()));
+        assert.equal(await p.locator("#cta svg").count(), 1);
+        assert.equal(
+          (await p.locator("#cta").textContent()).trim(),
+          "CHECK ACCESS",
+        );
+      }
+    }
+    for (const [key, view] of [
+      ["Alt+1", "original"],
+      ["Alt+2", "both"],
+      ["Alt+3", "chinese"],
+      ["Alt+2", "both"],
+    ]) {
+      await p.keyboard.press(key);
+      await p.waitForTimeout(250);
+      assert.equal((await send("status")).view, view, key + " should switch");
     }
     await p.keyboard.down("Alt");
     await p.waitForTimeout(410);
@@ -296,7 +312,7 @@ const fs = require("fs"),
     await set({ mode: "visual", strategy: "strict", source: "en" });
     assert.equal(
       await p.locator("jy-toolbar select").first().inputValue(),
-      "sentence",
+      "para",
     );
     assert.deepEqual(
       await p

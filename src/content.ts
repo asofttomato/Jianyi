@@ -1,6 +1,7 @@
 import { toolbar } from "./toolbar";
 import type { View } from "./appearance";
-import { nativeSession, translated } from "./native";
+import { nativeSession } from "./native";
+import { translated, browserKind, observeTranslation } from "./browser";
 import { reader } from "./reader";
 import {
   defaults,
@@ -139,6 +140,25 @@ function install() {
         if (!e.repeat) columns();
         return;
       }
+      // Handle view shortcuts in-page as well, so they keep working even when
+      // the browser-level command bindings are unassigned or stale (e.g. after
+      // reloading an unpacked extension under a new id).
+      if (
+        e.altKey &&
+        (e.code === "Digit1" || e.code === "Digit2" || e.code === "Digit3")
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat)
+          changeView(
+            e.code === "Digit1"
+              ? "original"
+              : e.code === "Digit2"
+                ? "both"
+                : "chinese",
+          );
+        return;
+      }
       if (!alt(e)) return;
       // Suppress the browser's menu focus on both edges of a standalone Alt press.
       e.preventDefault();
@@ -217,17 +237,8 @@ function install() {
       }
     }
   }
-  new MutationObserver((records) => {
-    if (
-      !web &&
-      !translated() &&
-      records.some((r) => /\btranslated-(ltr|rtl)\b/.test(r.oldValue || ""))
-    )
-      void prepareWeb();
-  }).observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["class"],
-    attributeOldValue: true,
+  observeTranslation((state) => {
+    if (state === "none" && !web) void prepareWeb();
   });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
@@ -266,7 +277,12 @@ function install() {
     if (action === "repair") web?.repair();
     if (action === "toggle" || action === "display")
       changeView(st.view === "both" ? "chinese" : "both");
-    reply({ ...st, native: active(), chromeTranslated: translated() });
+    reply({
+      ...st,
+      native: active(),
+      chromeTranslated: translated(),
+      browser: browserKind(),
+    });
   });
   if (document.body) void prepareWeb();
   else

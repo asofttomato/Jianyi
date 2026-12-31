@@ -64,7 +64,7 @@ const { chromium } = require("playwright"),
       null,
       { timeout: 10000 },
     );
-    assert.equal(await p.locator("jy-original .pair").count(), 520);
+    assert.equal(await p.locator("jy-original .pair").count(), 260);
     await p.evaluate(() => {
       const p = document.querySelector("#p138 jy-original");
       p.scrollIntoView({ block: "center" });

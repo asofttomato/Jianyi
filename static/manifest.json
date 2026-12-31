@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "间译",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minimum_chrome_version": "138",
-  "description": "用 Chrome 将网页翻译成中文后，在原文下方逐句或逐段显示译文，支持双栏阅读、长按 Alt 查看原文和自定义排版。",
+  "description": "用 Chrome 或 Edge 将网页翻译成中文后，在原文下方逐句或逐段显示译文，支持双栏阅读、长按 Alt 查看原文和自定义排版。",
   "content_scripts": [
     {
       "matches": ["https://*/*", "http://*/*"],
@@ -30,7 +30,7 @@
       "suggested_key": {
         "default": "Alt+Shift+Y"
       },
-      "description": "切换双语与 Google 译文"
+      "description": "切换双语与浏览器译文"
     },
     "original": {
       "suggested_key": {

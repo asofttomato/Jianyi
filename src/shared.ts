@@ -14,7 +14,7 @@ export const fonts: Record<string, string> = {
   跟随网页: "inherit",
 };
 export const defaults = {
-  mode: "sentence",
+  mode: "para",
   theme: "classic",
   enFont: "跟随网页",
   enSize: 0,
@@ -63,6 +63,7 @@ export type Status = {
   armed?: boolean;
   view?: string;
   merged?: number;
+  browser?: "chrome" | "edge";
   chromeTranslated?: boolean;
   phase: string;
   done: number;
